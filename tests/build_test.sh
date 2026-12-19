@@ -3,9 +3,23 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PLATFORMS="cursor claude gemini chatgpt"
-RULES="planning-work making-code-changes handling-edge-cases writing-unit-tests documenting-code"
 PASSED=0
 FAILED=0
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [help | -h | --help]
+
+Run the build.sh and platform installer test suite in isolated temp directories.
+
+Commands:
+  help, -h, --help   Show this help message and exit
+
+Examples:
+  ./tests/build_test.sh        Run all tests
+  ./tests/build_test.sh help   Show this help message
+EOF
+}
 
 check() {
   msg=$1
@@ -19,12 +33,14 @@ setup() {
   P="$T/project"
   mkdir -p "$P" "$T/home"
   cp -R "$ROOT/build.sh" "$ROOT/templates" "$P/"
-  for rule in $RULES; do cp "$ROOT/$rule.md" "$P/"; done
+  for f in "$ROOT"/*.md; do
+    [ -f "$f" ] && cp "$f" "$P/"
+  done
 }
 
 build() { "$P/build.sh" "$@" > "$T/build.out" 2>&1; }
 
-out_dir() { echo "$P/dist/luke-coding-harness-$1"; }
+out_dir() { echo "$P/dist/harness-$1"; }
 
 entry_file() {
   case "$1" in
@@ -39,14 +55,6 @@ run_install() {
   HOME="$T/home" CODEX_HOME= "$(out_dir "$platform")/install.sh" "$@" > "$T/install.out" 2>&1
 }
 
-body_after_frontmatter() { awk 'body { print } /^---$/ && ++n == 2 { body = 1; getline }' "$1"; }
-
-rules_installed() {
-  for rule in $RULES; do
-    cmp -s "$1/$rule$3" "$2/$rule$3" || return 1
-  done
-}
-
 no_backups() {
   for f in "$1".bak.*; do
     [ -e "$f" ] && return 1
@@ -57,65 +65,99 @@ no_backups() {
 test_builds_all_platforms_by_default() {
   check "build succeeds" build
   for p in $PLATFORMS; do
-    check "$p README" test -f "$(out_dir "$p")/README.md"
-    check "$p install.sh is executable" test -x "$(out_dir "$p")/install.sh"
-    check "$p entry file" test -f "$(out_dir "$p")/$(entry_file "$p")"
+    d="$(out_dir "$p")"
+    check "$p README" test -f "$d/README.md"
+    check "$p install.sh is executable" test -x "$d/install.sh"
+    check "$p entry file" test -f "$d/$(entry_file "$p")"
+    check "$p has no .cursor dir" test ! -e "$d/.cursor"
+    check "$p has no .claude dir" test ! -e "$d/.claude"
+    check "$p has no .agents dir" test ! -e "$d/.agents"
   done
-  for rule in $RULES; do
-    check "cursor $rule" test -f "$(out_dir cursor)/.cursor/rules/$rule.mdc"
-    check "claude $rule" test -f "$(out_dir claude)/.claude/rules/$rule.md"
-    check "gemini $rule" test -f "$(out_dir gemini)/.agents/rules/$rule.md"
+  for p in claude gemini chatgpt; do
+    check "$p matches cursor bundle" cmp -s "$(out_dir cursor)/AGENTS.md" "$(out_dir "$p")/$(entry_file "$p")"
   done
 }
 
-test_cursor_rules_have_always_apply_frontmatter() {
+test_combines_multiple_arbitrary_markdown_files() {
+  rm "$P"/*.md
+  printf '# Alpha\nFirst content.\n' > "$P/alpha.md"
+  printf '# Notes\nMiddle content.\n' > "$P/my notes.md"
+  printf '# Zeta\nLast content.\n' > "$P/zeta.md"
+  printf '# Alpha\nFirst content.\n\n---\n\n# Notes\nMiddle content.\n\n---\n\n# Zeta\nLast content.\n' > "$T/expected"
+
+  check "build succeeds" build
+  for p in $PLATFORMS; do
+    check "$p combined output matches expected" cmp -s "$T/expected" "$(out_dir "$p")/$(entry_file "$p")"
+  done
+}
+
+test_bundles_single_markdown_file() {
+  rm "$P"/*.md
+  printf '# Only File\nJust one rule.\n' > "$P/only-file.md"
+
+  check "build succeeds" build
+  for p in $PLATFORMS; do
+    check "$p matches single file verbatim" cmp -s "$P/only-file.md" "$(out_dir "$p")/$(entry_file "$p")"
+    check "$p has no separator" fails grep -qx -- '---' "$(out_dir "$p")/$(entry_file "$p")"
+  done
+}
+
+test_excludes_readme_md() {
+  rm "$P"/*.md
+  printf '# Keep\nIncluded content.\n' > "$P/keep.md"
+  printf '# Repo Readme\nShould be excluded.\n' > "$P/README.md"
+
+  check "build succeeds with README.md" build claude
+  check "README.md excluded" fails grep -q 'Repo Readme' "$(out_dir claude)/CLAUDE.md"
+  check "keep.md included" cmp -s "$P/keep.md" "$(out_dir claude)/CLAUDE.md"
+
+  rm "$P/README.md"
+  printf '# Lower Readme\nShould also be excluded.\n' > "$P/readme.md"
+
+  check "build succeeds with readme.md" build claude
+  check "readme.md excluded" fails grep -q 'Lower Readme' "$(out_dir claude)/CLAUDE.md"
+  check "keep.md still included" cmp -s "$P/keep.md" "$(out_dir claude)/CLAUDE.md"
+}
+
+test_handles_missing_trailing_newline() {
+  rm "$P"/*.md
+  printf '# First\nbody' > "$P/a.md"
+  printf '# Second\nbody\n' > "$P/b.md"
+  printf '# First\nbody\n\n---\n\n# Second\nbody\n' > "$T/expected"
+
   check "build succeeds" build cursor
-  for rule in $RULES; do
-    f="$(out_dir cursor)/.cursor/rules/$rule.mdc"
-    check "$rule opens frontmatter" test "$(sed -n 1p "$f")" = "---"
-    check "$rule alwaysApply" grep -qx 'alwaysApply: true' "$f"
-    check "$rule description" grep -q '^description: .' "$f"
-    body_after_frontmatter "$f" > "$T/body"
-    check "$rule body matches source" cmp -s "$T/body" "$P/$rule.md"
-  done
+  check "output separates files cleanly" cmp -s "$T/expected" "$(out_dir cursor)/AGENTS.md"
 }
 
-test_gemini_rules_have_always_on_trigger() {
-  check "build succeeds" build gemini
-  for rule in $RULES; do
-    f="$(out_dir gemini)/.agents/rules/$rule.md"
-    check "$rule opens frontmatter" test "$(sed -n 1p "$f")" = "---"
-    check "$rule trigger" grep -qx 'trigger: always_on' "$f"
-    check "$rule description" grep -q '^description: ".' "$f"
-    body_after_frontmatter "$f" > "$T/body"
-    check "$rule body matches source" cmp -s "$T/body" "$P/$rule.md"
-  done
-}
+test_ignores_empty_files_and_non_md_entries() {
+  rm "$P"/*.md
+  printf '# Valid\nReal content.\n' > "$P/valid.md"
+  : > "$P/empty.md"
+  printf 'Ignore me.\n' > "$P/notes.txt"
+  mkdir "$P/folder.md"
 
-test_claude_rules_match_source() {
   check "build succeeds" build claude
-  check "rules copied unchanged" rules_installed "$P" "$(out_dir claude)/.claude/rules" .md
+  check "only valid.md included" cmp -s "$P/valid.md" "$(out_dir claude)/CLAUDE.md"
 }
 
-test_index_lists_every_rule() {
-  check "build succeeds" build cursor claude gemini
-  for rule in $RULES; do
-    check "cursor lists $rule" grep -qF "\`$rule.mdc\`" "$(out_dir cursor)/AGENTS.md"
-    check "claude lists $rule" grep -qF "\`$rule.md\`" "$(out_dir claude)/CLAUDE.md"
-    check "gemini lists $rule" grep -qF "\`$rule.md\`" "$(out_dir gemini)/AGENTS.md"
-  done
+test_fails_when_no_source_markdown_files_without_touching_dist() {
+  check "first build succeeds" build claude
+  touch "$(out_dir claude)/marker"
+  rm "$P"/*.md
+  check "build fails" fails build claude
+  check "error explains missing source" grep -qi 'no .*markdown' "$T/build.out"
+  check "existing output untouched" test -f "$(out_dir claude)/marker"
 }
 
-test_chatgpt_combines_rules_with_demoted_headings() {
-  check "build succeeds" build chatgpt
-  f="$(out_dir chatgpt)/AGENTS.md"
-  check "single H1" test "$(grep -c '^# ' "$f")" -eq 1
-  check "no frontmatter" test "$(sed -n 1p "$f")" != "---"
-  for rule in $RULES; do
-    heading="$(sed -n 's/^# //p' "$P/$rule.md")"
-    check "$rule section" grep -qx "## $heading" "$f"
-    check "$rule body" grep -qF -- "$(sed -n 3p "$P/$rule.md")" "$f"
-  done
+test_fails_when_only_readme_or_empty_md_exist() {
+  check "first build succeeds" build claude
+  touch "$(out_dir claude)/marker"
+  rm "$P"/*.md
+  printf '# Repo Readme\nIgnored.\n' > "$P/README.md"
+  : > "$P/blank.md"
+  check "build fails" fails build claude
+  check "error explains missing source" grep -qi 'no .*markdown' "$T/build.out"
+  check "existing output untouched" test -f "$(out_dir claude)/marker"
 }
 
 test_builds_only_requested_platforms() {
@@ -134,27 +176,19 @@ test_unknown_platform_fails_without_touching_dist() {
   check "existing output untouched" test -f "$(out_dir claude)/marker"
 }
 
-test_missing_source_rule_fails_without_touching_dist() {
-  check "first build succeeds" build claude
-  touch "$(out_dir claude)/marker"
-  rm "$P/handling-edge-cases.md"
-  check "build fails" fails build claude
-  check "error names rule" grep -q handling-edge-cases.md "$T/build.out"
-  check "existing output untouched" test -f "$(out_dir claude)/marker"
-}
-
 test_rebuild_removes_stale_files() {
   check "first build succeeds" build cursor
+  mkdir -p "$(out_dir cursor)/.cursor/rules"
   touch "$(out_dir cursor)/.cursor/rules/old-rule.mdc"
   check "rebuild succeeds" build cursor
-  check "stale rule removed" test ! -e "$(out_dir cursor)/.cursor/rules/old-rule.mdc"
+  check "stale .cursor dir removed" test ! -e "$(out_dir cursor)/.cursor"
 }
 
 test_claude_global_install() {
   check "build succeeds" build claude
   check "install succeeds" run_install claude global
   check "CLAUDE.md installed" cmp -s "$(out_dir claude)/CLAUDE.md" "$T/home/.claude/CLAUDE.md"
-  check "rules installed" rules_installed "$(out_dir claude)/.claude/rules" "$T/home/.claude/rules" .md
+  check "no rules dir created" test ! -e "$T/home/.claude/rules"
 }
 
 test_claude_workspace_install() {
@@ -162,7 +196,7 @@ test_claude_workspace_install() {
   mkdir "$T/app"
   check "install succeeds" run_install claude workspace "$T/app"
   check "CLAUDE.md installed" cmp -s "$(out_dir claude)/CLAUDE.md" "$T/app/CLAUDE.md"
-  check "rules installed" rules_installed "$(out_dir claude)/.claude/rules" "$T/app/.claude/rules" .md
+  check "no .claude dir created" test ! -e "$T/app/.claude"
   check "global config untouched" test ! -e "$T/home/.claude"
 }
 
@@ -170,7 +204,7 @@ test_gemini_global_install() {
   check "build succeeds" build gemini
   check "install succeeds" run_install gemini global
   check "AGENTS.md installed" cmp -s "$(out_dir gemini)/AGENTS.md" "$T/home/.gemini/AGENTS.md"
-  check "rules installed" rules_installed "$(out_dir gemini)/.agents/rules" "$T/home/.gemini/config/rules" .md
+  check "no config dir created" test ! -e "$T/home/.gemini/config"
 }
 
 test_gemini_workspace_install() {
@@ -178,7 +212,7 @@ test_gemini_workspace_install() {
   mkdir "$T/app"
   check "install succeeds" run_install gemini workspace "$T/app"
   check "AGENTS.md installed" cmp -s "$(out_dir gemini)/AGENTS.md" "$T/app/AGENTS.md"
-  check "rules installed" rules_installed "$(out_dir gemini)/.agents/rules" "$T/app/.agents/rules" .md
+  check "no .agents dir created" test ! -e "$T/app/.agents"
 }
 
 test_cursor_workspace_install() {
@@ -186,7 +220,7 @@ test_cursor_workspace_install() {
   mkdir "$T/app"
   check "install succeeds" run_install cursor workspace "$T/app"
   check "AGENTS.md installed" cmp -s "$(out_dir cursor)/AGENTS.md" "$T/app/AGENTS.md"
-  check "rules installed" rules_installed "$(out_dir cursor)/.cursor/rules" "$T/app/.cursor/rules" .mdc
+  check "no .cursor dir created" test ! -e "$T/app/.cursor"
 }
 
 test_cursor_global_prints_instructions_only() {
@@ -267,6 +301,42 @@ test_identical_entry_file_is_not_backed_up() {
   done
 }
 
+test_help_command_prints_usage_without_building() {
+  rm "$P"/*.md
+  for arg in help -h --help; do
+    check "$arg succeeds" build "$arg"
+    check "$arg prints usage" grep -q '^Usage:' "$T/build.out"
+    for p in $PLATFORMS; do
+      check "$arg lists $p" grep -q "$p" "$T/build.out"
+    done
+    check "$arg does not create dist" test ! -e "$P/dist"
+  done
+}
+
+test_help_rejects_extra_arguments() {
+  mkdir -p "$P/dist"
+  touch "$P/dist/marker"
+  check "help with extra arg fails" fails build help claude
+  check "prints usage on failure" grep -q '^Usage:' "$T/build.out"
+  check "existing dist untouched" test -f "$P/dist/marker"
+}
+
+test_runner_help_prints_usage() {
+  for arg in help -h --help; do
+    check "$arg succeeds" "$ROOT/tests/build_test.sh" "$arg" > "$T/runner.out" 2>&1
+    check "$arg prints usage" grep -q '^Usage:' "$T/runner.out"
+    check "$arg does not run tests" fails grep -q '^ok ' "$T/runner.out"
+  done
+}
+
+test_runner_rejects_invalid_arguments() {
+  check "help with extra arg fails" fails "$ROOT/tests/build_test.sh" help extra > "$T/runner.out" 2>&1
+  check "help extra prints usage" grep -q '^Usage:' "$T/runner.out"
+  check "unknown arg fails" fails "$ROOT/tests/build_test.sh" bogus > "$T/runner.out" 2>&1
+  check "unknown arg named in error" grep -q 'bogus' "$T/runner.out"
+  check "unknown arg prints usage" grep -q '^Usage:' "$T/runner.out"
+}
+
 run() {
   T="$(mktemp -d)"
   setup
@@ -280,6 +350,25 @@ run() {
   fi
   rm -rf "$T" "$T.log"
 }
+
+if [ $# -gt 0 ]; then
+  case "$1" in
+    help|-h|--help)
+      if [ $# -gt 1 ]; then
+        echo "help takes no additional arguments" >&2
+        usage >&2
+        exit 1
+      fi
+      usage
+      exit 0
+      ;;
+    *)
+      echo "unknown argument: $1" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+fi
 
 for t in $(grep -o '^test_[a-z_]*' "$0"); do
   run "$t"

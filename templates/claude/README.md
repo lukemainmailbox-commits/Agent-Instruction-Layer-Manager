@@ -1,33 +1,27 @@
 # Luke's Coding Harness for Claude Code
 
-A general, project-agnostic coding harness: five rules covering planning, making changes, edge cases, unit tests, and documentation.
+A general, project-agnostic coding harness bundled into a single `CLAUDE.md` file for Claude Code.
 
 ## Contents
 
 ```
-CLAUDE.md                    # entry point — summary + index (loaded every session)
-.claude/rules/
-  planning-work.md           # no frontmatter = loaded every session
-  making-code-changes.md     # no frontmatter = loaded every session
-  handling-edge-cases.md     # no frontmatter = loaded every session
-  writing-unit-tests.md      # no frontmatter = loaded every session
-  documenting-code.md        # no frontmatter = loaded every session
+CLAUDE.md                    # all root source markdown files combined, no frontmatter
 install.sh                   # optional installer (workspace or global)
 ```
 
-Claude Code loads `CLAUDE.md` (project root, or `./.claude/CLAUDE.md`) plus every `.md` file under `.claude/rules/` (recursively) at session start. The ***only*** frontmatter a rule file recognises is `paths:` — a rule *without* it loads unconditionally, which is what we want here, so these files deliberately have no frontmatter at all. Don't carry over Cursor's `alwaysApply`/`description` or Antigravity's `trigger` fields; they'd be meaningless here.
+Claude Code loads `CLAUDE.md` (project root, or `~/.claude/CLAUDE.md` globally) at the start of every session. All bundled source files are concatenated in alphabetical order and separated by `---`, with no frontmatter.
 
 ## Install — per project (workspace)
 
-Copy `CLAUDE.md` and `.claude/` into the project root:
+Copy `CLAUDE.md` into the project root:
 
 ```sh
 ./install.sh workspace /path/to/your/project
 # or manually:
-cp -R CLAUDE.md .claude /path/to/your/project/
+cp CLAUDE.md /path/to/your/project/
 ```
 
-Then verify: start a session in that project and run `/context all` (or `/memory`) — all five rules plus `CLAUDE.md` should appear under Memory files. Check them into git so anyone working in the repo gets them.
+Then verify: start a session in that project and run `/context all` (or `/memory`) — `CLAUDE.md` should appear under Memory files. Check it into git so anyone working in the repo gets it.
 
 If the project already has a different `CLAUDE.md`, the installer backs it up to `CLAUDE.md.bak.<timestamp>` before replacing it — merge anything you need from the backup back in. If the project uses `AGENTS.md` instead, Claude Code can read that in place of `CLAUDE.md` — in that case merge into the existing `AGENTS.md` and skip this package's `CLAUDE.md`, otherwise the same instructions load twice.
 
@@ -36,29 +30,19 @@ If the project already has a different `CLAUDE.md`, the installer backs it up to
 ```sh
 ./install.sh global
 # or manually:
-mkdir -p ~/.claude/rules
+mkdir -p ~/.claude
 cp CLAUDE.md ~/.claude/CLAUDE.md
-cp .claude/rules/*.md ~/.claude/rules/
 ```
 
-User-level rules in `~/.claude/rules/` and `~/.claude/CLAUDE.md` apply to every project on your machine — ideal for a personal harness like this one, since there's nothing project-specific in it. An existing, different `~/.claude/CLAUDE.md` is backed up the same way as above.
+`~/.claude/CLAUDE.md` applies to every project on your machine. An existing, different `~/.claude/CLAUDE.md` is backed up the same way as above.
 
-> Install it _either_ per-project _or_ globally — not both. Claude concatenates memory from all scopes rather than overriding, so installing both would load every rule twice.
+> Install it _either_ per-project _or_ globally — not both. Claude concatenates memory from all scopes rather than overriding, so installing both would load the instructions twice.
 
 ## Notes
 
-- **Keep `CLAUDE.md` under ~200 lines** (Claude Code's guidance; longer files get followed less reliably). This one is ~15 lines because the detail lives in the rules files — note imports (`@file`) don't save context, they just load the imported file too, so rules are the real modularisation mechanism.
-- **Making a rule path-scoped:** add `paths:` frontmatter listing globs, and it will only load when Claude works with matching files, e.g.
-  ```yaml
-  ---
-  paths:
-    - "src/api/**/*.ts"
-  ---
-  ```
-  Quote patterns starting with `*` or `{` so the YAML stays valid. Applies to project rules in `.claude/rules/` and user rules in `~/.claude/rules/` alike.
-- **Sharing rules across projects without copying:** `.claude/rules/` supports symlinks (e.g. `ln -s ~/shared-rules .claude/rules/shared`), though the global install above is simpler for one person.
-- **Customising:** edit the source rules in the harness project and rebuild, rather than editing this folder — it's regenerated on every build. Luke's name appears in `writing-unit-tests.md` ("tell Luke…") and `CLAUDE.md`.
+- **Keep `CLAUDE.md` under ~200 lines** (Claude Code's guidance; longer files get followed less reliably).
+- **Customising:** edit, add, or remove root `*.md` files in the harness project and rebuild, rather than editing this folder — it's regenerated on every build.
 
 ## Source
 
-Generated by `build.sh` from the platform-agnostic source rules in the harness project. Rules are copied as-is (no frontmatter needed), and `CLAUDE.md` is generated as an index of them.
+Generated by `build.sh` from all non-empty `*.md` files in the harness project root (excluding `README.md`), concatenated in alphabetical order and separated by `---`.

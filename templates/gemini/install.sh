@@ -17,16 +17,13 @@ case "${1:-}" in
   workspace)
     DEST="${2:?$USAGE}"
     [ -d "$DEST" ] || { echo "not a directory: $DEST" >&2; exit 1; }
-    mkdir -p "$DEST/.agents/rules"
     copy_entry "$SRC/AGENTS.md" "$DEST/AGENTS.md"
-    cp "$SRC/.agents/rules/"*.md "$DEST/.agents/rules/"
-    echo "Installed workspace rules into: $DEST"
+    echo "Installed workspace rules into: $DEST/AGENTS.md"
     ;;
   global)
-    mkdir -p "$HOME/.gemini/config/rules"
+    mkdir -p "$HOME/.gemini"
     copy_entry "$SRC/AGENTS.md" "$HOME/.gemini/AGENTS.md"
-    cp "$SRC/.agents/rules/"*.md "$HOME/.gemini/config/rules/"
-    echo "Installed global rules into: $HOME/.gemini"
+    echo "Installed global rules into: $HOME/.gemini/AGENTS.md"
     ;;
   *)
     echo "$USAGE" >&2
@@ -34,6 +31,4 @@ case "${1:-}" in
     ;;
 esac
 
-echo "Rules installed:"
-for f in "$SRC/.agents/rules/"*.md; do echo "  - $(basename "$f")"; done
 echo "Verify in Antigravity: Customizations -> Rules"
