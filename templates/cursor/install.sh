@@ -17,12 +17,8 @@ case "${1:-}" in
   workspace)
     DEST="${2:?$USAGE}"
     [ -d "$DEST" ] || { echo "not a directory: $DEST" >&2; exit 1; }
-    mkdir -p "$DEST/.cursor/rules"
     copy_entry "$SRC/AGENTS.md" "$DEST/AGENTS.md"
-    cp "$SRC/.cursor/rules/"*.mdc "$DEST/.cursor/rules/"
-    echo "Installed workspace rules into: $DEST"
-    echo "Rules installed:"
-    for f in "$SRC/.cursor/rules/"*.mdc; do echo "  - $(basename "$f")"; done
+    echo "Installed workspace rules into: $DEST/AGENTS.md"
     echo "Verify in Cursor: Customize -> Rules"
     ;;
   global)
