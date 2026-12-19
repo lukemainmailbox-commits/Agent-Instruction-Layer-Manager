@@ -40,7 +40,7 @@ setup() {
 
 build() { "$P/build.sh" "$@" > "$T/build.out" 2>&1; }
 
-out_dir() { echo "$P/dist/harness-$1"; }
+out_dir() { echo "$P/dist/$1-agent-instruction-layer"; }
 
 entry_file() {
   case "$1" in
@@ -306,6 +306,7 @@ test_help_command_prints_usage_without_building() {
   for arg in help -h --help; do
     check "$arg succeeds" build "$arg"
     check "$arg prints usage" grep -q '^Usage:' "$T/build.out"
+    check "$arg documents output dir" grep -q 'dist/<platform>-agent-instruction-layer/' "$T/build.out"
     for p in $PLATFORMS; do
       check "$arg lists $p" grep -q "$p" "$T/build.out"
     done

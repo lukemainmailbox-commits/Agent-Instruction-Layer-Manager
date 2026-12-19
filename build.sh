@@ -9,8 +9,9 @@ usage() {
   cat <<EOF
 Usage: $(basename "$0") [help | -h | --help | platform...]
 
-Bundle all non-empty root *.md files (excluding README.md) into a single
-agent file per platform under dist/harness-<platform>/.
+Bundle all non-empty root *.md files (excluding README.md) into
+platform-specific agent instruction layers under
+dist/<platform>-agent-instruction-layer/.
 
 Commands:
   help, -h, --help   Show this help message and exit
@@ -55,7 +56,7 @@ write_combined() {
 }
 
 build() {
-  out="$DIST/harness-$1"
+  out="$DIST/$1-agent-instruction-layer"
   rm -rf "$out"
   mkdir -p "$out"
   cp "$ROOT/templates/$1/README.md" "$ROOT/templates/$1/install.sh" "$out/"
